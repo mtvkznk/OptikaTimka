@@ -191,6 +191,8 @@ class SecurityMiddleware:
                 )
                 if not path.startswith("/static/"):
                     headers.setdefault("Cache-Control", "no-store")
+                if path.strip("/").split("/", 1)[0] in {"admin", "api", "auth", "cabinet", "health"}:
+                    headers["X-Robots-Tag"] = "noindex"
                 if production():
                     headers["Strict-Transport-Security"] = "max-age=31536000"
                 if new_csrf_token and "text/html" in headers.get("content-type", ""):

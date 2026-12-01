@@ -169,6 +169,18 @@ docker compose --project-name site --env-file C:/Deploy/OptikaTimka/prod.env -f 
 матеріали, не універсальні засоби деплою. Перед повторним запуском їх треба
 переглянути: вони прив'язані до commit, schema revision і контрольних сум.
 
+## Google Search Console
+
+Ресурс для основної адреси сайту має тип URL prefix і адресу
+`https://optykatimka.com.ua/`. Публічний тег підтвердження міститься в шаблоні
+головної `app/templates/index.html`. Google повторно перевіряє тег, тому він має
+бути доступний і після підключення ресурсу.
+
+У звіті Sitemaps використовується `https://optykatimka.com.ua/sitemap.xml`.
+Після змін перевірте, що robots.txt вказує на цю карту, а всі URL з карти
+віддають HTTP 200 і мають відповідний `rel=canonical`. Статус індексації
+окремої сторінки показує URL Inspection у Search Console.
+
 ## Відкат
 
 Зупинити новий app, щоб він не писав під час відкату. Якщо схема сумісна зі

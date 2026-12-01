@@ -1,5 +1,6 @@
 {% extends "landing_base.html" %}
-{% block title %}{{ heading }} · {{ site_name }}{% endblock %}
+{% block title %}{{ heading }} | {{ site_name }}, Дрогобич{% endblock %}
+{% block description %}{% if category %}{{ heading }} в каталозі «{{ site_name }}» у Дрогобичі. Перегляньте наявні товари, ціни та контакти оптики.{% else %}Каталог «{{ site_name }}» у Дрогобичі. Перегляньте оправи, окуляри й контактні лінзи, наявні в оптиці.{% endif %}{% endblock %}
 {% block content %}
   <section class="catalog-page" data-landing-section="catalog" aria-labelledby="catalog-heading">
     {% if categories %}

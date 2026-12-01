@@ -12,7 +12,13 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, ValidationError
@@ -127,6 +133,15 @@ from app.security import (
     read_form_data,
     require_admin,
 )
+from app.seo import (
+    BUSINESS_ADDRESS,
+    BUSINESS_HOURS,
+    BUSINESS_PHONES,
+    SITE_NAME,
+    catalog_path,
+    local_business_schema,
+    public_url,
+)
 from app.telegram_refresh import lifespan as telegram_lifespan
 from app.validation import normalize_email
 
@@ -151,7 +166,12 @@ app.add_middleware(SecurityMiddleware)
 admin_router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
-templates.env.globals["site_name"] = "Оптика Тімка"
+templates.env.globals.update(
+    site_name=SITE_NAME,
+    business_address=BUSINESS_ADDRESS,
+    business_hours=BUSINESS_HOURS,
+    business_phones=BUSINESS_PHONES,
+)
 SessionDep = Annotated[Session, Depends(get_session)]
 FormDataDep = Annotated[dict[str, str], Depends(read_form_data)]
 
@@ -842,9 +862,36 @@ def exchange_google_code(request: Request, code: str) -> dict[str, Any]:
 
 @app.get("/", response_class=HTMLResponse)
 def root(request: Request, session: SessionDep) -> HTMLResponse:
+    canonical_url = public_url(request, "/")
     return templates.TemplateResponse(
         request, "index.html",
-        {"landing_version": LANDING_ASSET_VERSION, "categories": category_names(session)},
+        {
+            "landing_version": LANDING_ASSET_VERSION,
+            "categories": category_names(session),
+            "canonical_url": canonical_url,
+            "business_schema": local_business_schema(canonical_url),
+        },
+    )
+
+
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+def robots(request: Request) -> PlainTextResponse:
+    sitemap_url = public_url(request, "/sitemap.xml")
+    return PlainTextResponse(f"User-agent: *\nDisallow:\n\nSitemap: {sitemap_url}\n")
+
+
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
+def sitemap(request: Request, session: SessionDep) -> Response:
+    paths = ["/", "/booking"]
+    stocked_categories = set(session.exec(
+        select(product_category()).where(Product.is_active, visible_category()).distinct()
+    ))
+    if stocked_categories:
+        paths.append(catalog_path())
+        paths.extend(catalog_path(category) for category in category_names(session) if category in stocked_categories)
+    return templates.TemplateResponse(
+        request, "sitemap.xml", {"urls": [public_url(request, path) for path in paths]},
+        media_type="application/xml",
     )
 
 
@@ -861,6 +908,7 @@ def booking_page(request: Request, session: SessionDep) -> HTMLResponse:
         {
             "app_name": settings.app_name,
             "asset_version": ASSET_VERSION,
+            "canonical_url": public_url(request, "/booking"),
             "services": services,
             "confirmation_service_id": doctor.id if doctor is not None else None,
             "booking_months": build_booking_calendar(today, window_end),
@@ -881,6 +929,7 @@ def catalog_page(request: Request, session: SessionDep, category: str | None = N
         if category not in categories:
             raise HTTPException(404, "Категорію каталогу не знайдено.")
         statement = statement.where(product_category() == category)
+    products = session.exec(statement).all()
     return templates.TemplateResponse(
         request, "catalog.html",
         {
@@ -888,10 +937,12 @@ def catalog_page(request: Request, session: SessionDep, category: str | None = N
             "categories": categories,
             "category": category,
             "heading": categories.get(category, "Каталог"),
-            "products": session.exec(statement).all(),
+            "products": products,
+            "canonical_url": public_url(request, catalog_path(category)),
             "catalog_image": catalog_image,
             "catalog_price": catalog_price,
         },
+        headers=None if products else {"X-Robots-Tag": "noindex"},
     )
 
 

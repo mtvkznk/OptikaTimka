@@ -1,9 +1,16 @@
+import json
+import re
 from datetime import date, datetime, timedelta
+from xml.etree import ElementTree
 
 from fastapi.testclient import TestClient
-from pytest import mark
+from pytest import MonkeyPatch, mark
+from sqlalchemy.engine import Engine
+from sqlmodel import Session
 
+from app.config import settings
 from app.main import ASSET_VERSION, KYIV_TZ, booking_window, current_date
+from app.models import CatalogCategory, Product
 
 
 def test_health(client: TestClient) -> None:
@@ -11,6 +18,40 @@ def test_health(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_search_metadata_and_sitemap_use_the_public_origin(
+    client: TestClient, app_db: Engine, monkeypatch: MonkeyPatch,
+) -> None:
+    origin = "https://optika.example"
+    monkeypatch.setattr(settings, "public_base_url", origin)
+    with Session(app_db) as session:
+        for category, active in [("frames", True), ("contact_lenses", True), ("kids-frames", False)]:
+            session.add(Product(category=category, name=f"Test {category}", price_cents=100, is_active=active))
+        session.add(CatalogCategory(slug="contact-lenses", name="Контактні лінзи", is_removed=True))
+        session.commit()
+
+    sitemap = client.get("/sitemap.xml")
+    assert sitemap.status_code == 200
+    assert sitemap.headers["Content-Type"].startswith("application/xml")
+    document = ElementTree.fromstring(sitemap.content)
+    assert [url.text for url in document.findall(".//{*}loc")] == [
+        origin + path for path in ("/", "/booking", "/catalog", "/catalog/frames")
+    ]
+    assert f"Sitemap: {origin}/sitemap.xml" in client.get("/robots.txt").text
+    for path in ("/", "/booking", "/catalog", "/catalog/frames"):
+        page = client.get(path, params={"utm_source": "test"})
+        assert f'<link rel="canonical" href="{origin}{path}"' in page.text
+        assert "X-Robots-Tag" not in page.headers
+    for path in ("/cabinet", "/admin", "/api/status", "/catalog/sunglasses", "/catalog/kids-frames"):
+        assert client.get(path).headers["X-Robots-Tag"] == "noindex"
+    home = client.get("/").text
+    structured = re.search(r'<script type="application/ld\+json">(.*?)</script>', home)
+    assert structured is not None
+    website, business = json.loads(structured[1])["@graph"]
+    assert website["url"] == business["url"] == origin + "/"
+    assert business["address"]["addressLocality"] == "Дрогобич"
+    assert f'tel:{business["telephone"]}' in home
 
 
 def test_booking_page_renders_booking_form(client: TestClient) -> None:
